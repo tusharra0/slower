@@ -62,15 +62,11 @@ git tag v1.0.0
 note README.md "Run ./work.sh to print it." "Explain how to run the report"
 note docs/fields.md "item: catalog name" "Document the item field"
 note docs/fields.md "total: whole euros" "Document the total field"
-note .editorconfig "root = true" "Add editorconfig"
-note README.md "Needs a POSIX shell and awk." "List requirements"
 note CHANGELOG.md "- First release" "Start a changelog"
+note .editorconfig "root = true" "Add an editorconfig"
 note docs/faq.md "Q: Which currency? A: Euros." "Add a FAQ"
-note .editorconfig "[*]" "Apply editorconfig to all files"
-note .editorconfig "indent_size = 4" "Indent with four spaces"
-note docs/faq.md "Q: Refunds? A: Not included." "Answer the refunds question"
 note CHANGELOG.md "- Docs for every field" "Update changelog"
-note README.md "Totals are not rounded." "Mention rounding"
+note docs/faq.md "Q: Refunds? A: Not included." "Answer the refunds question"
 note docs/style.md "Keep lines under 80 columns." "Add a style guide"
 note .gitignore "*.out" "Ignore report output"
 note docs/fields.md "sold: number of orders" "Document the sold field"
@@ -104,32 +100,23 @@ EOF
 sed 's|awk -f|awk -f lib/catalog.awk -f|' work.sh >work.tmp
 cat work.tmp >work.sh
 rm work.tmp
-echo "- Orders are checked against the catalog" >>CHANGELOG.md
-commit "Check orders against the catalog"
+commit "Validate orders"
 
 note docs/faq.md "Q: Unknown items? A: Skipped." "Explain unknown items"
 note README.md "Unknown items are left out." "Mention skipped items"
-note docs/style.md "Sentence case in headings." "Extend the style guide"
-note .editorconfig "insert_final_newline = true" "Require a final newline"
 note CHANGELOG.md "- Style guide" "Update changelog"
-note docs/fields.md "catalog: 400 items" "Document the catalog size"
 note docs/faq.md "Q: Exports? A: Not yet." "Answer the exports question"
-note .gitignore "*.tmp" "Ignore temporary files"
-note README.md "Questions? See docs/faq.md." "Link to the FAQ"
-note docs/style.md "One sentence per line." "One sentence per line"
 
 sed 's/i < 24/i < 3/' lib/catalog.awk >catalog.tmp
 mv catalog.tmp lib/catalog.awk
 echo "- Faster catalog check" >>CHANGELOG.md
-commit "Search less of the catalog per order"
+commit "Speed up validation"
 
 note docs/faq.md "Q: Speed? A: Under a second." "Answer the speed question"
 note README.md "MIT licensed." "State the license"
 note docs/fields.md "sum: all totals" "Document the sum"
 note .gitignore ".DS_Store" "Ignore .DS_Store"
-note docs/style.md "Prefer short words." "Prefer short words"
-note CHANGELOG.md "- Version 1.1" "Update changelog for 1.1"
 note README.md "Current version: 1.1" "Bump version to 1.1"
 
 echo "Created $dir with $n commits. Try:"
-echo "  cd $dir && slower --since v1.0.0 -- ./work.sh"
+echo "  cd $dir && slower ./work.sh"

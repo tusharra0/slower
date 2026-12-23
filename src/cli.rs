@@ -10,9 +10,9 @@ use clap::Parser;
 #[derive(Parser, Debug)]
 #[command(version, max_term_width = 90, after_help = EXAMPLES)]
 pub struct Cli {
-    /// Oldest commit of the range (branch, tag or hash)
+    /// Oldest commit of the range (branch, tag or hash) [default: 50 commits back]
     #[arg(long, value_name = "REF")]
-    pub since: String,
+    pub since: Option<String>,
 
     /// Newest commit of the range
     #[arg(long, value_name = "REF", default_value = "HEAD")]
@@ -66,15 +66,17 @@ pub struct Cli {
     #[arg(long)]
     pub explain: bool,
 
-    /// The command to time. Quote it as one argument to use pipes or &&
-    #[arg(last = true, required = true, value_name = "COMMAND")]
+    /// The command to time, after all options. Quote it as one argument to use
+    /// pipes or &&
+    #[arg(trailing_var_arg = true, required = true, value_name = "COMMAND")]
     pub command: Vec<String>,
 }
 
 const EXAMPLES: &str = "Examples:
-  slower --since v1.2.0 -- npm test
-  slower --since main~50 --setup 'npm ci' -- npm run build
-  slower --since HEAD~80 -- 'cargo clean && cargo build'
+  slower ./work.sh
+  slower npm test
+  slower --since v1.2.0 --setup 'npm ci' npm run build
+  slower --since HEAD~80 'cargo clean && cargo build'
 
 Exit codes: 0 done, 1 slowdown found (with --fail-on-regression), 2 error,
 130 interrupted.";

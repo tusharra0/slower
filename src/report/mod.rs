@@ -141,7 +141,7 @@ pub fn cache_note(points: &[Point]) -> Option<String> {
         "The warm-up runs took more than 3x as long as the measured runs. The command \
          probably caches its work (as builds do), so these timings may only cover a run \
          with nothing left to do. Clear the cache in the command itself, for example: \
-         slower ... -- 'cargo clean && cargo build'"
+         slower 'cargo clean && cargo build'"
             .to_string()
     })
 }

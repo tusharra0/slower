@@ -118,6 +118,13 @@ impl Repo {
         bail!("no commit called '{name}' in this repository");
     }
 
+    /// The commit `n` first-parent steps before `tip`, or the oldest there is.
+    pub fn commits_back(&self, tip: &str, n: usize) -> Result<String> {
+        let count = format!("--max-count={}", n + 1);
+        let list = self.git(&["rev-list", "--first-parent", &count, tip])?;
+        Ok(list.lines().last().unwrap_or(tip).to_string())
+    }
+
     pub fn is_ancestor(&self, old: &str, new: &str) -> Result<bool> {
         let status = command(&self.root)
             .args(["merge-base", "--is-ancestor", old, new])

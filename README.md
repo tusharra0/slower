@@ -5,7 +5,7 @@
 Find the commit that made your tests, build or script slower.
 
 ```
-slower --since v1.2.0 -- npm test
+slower npm test
 ```
 
 It checks out commits from your history in a temporary worktree, times the
@@ -25,18 +25,19 @@ cargo install --path .
 ## Use
 
 ```
-slower --since v1.2.0 -- npm test
-slower --since main~50 --setup "npm ci" -- npm run build
-slower --since HEAD~80 -- 'cargo clean && cargo build'
+slower ./work.sh
+slower npm test
+slower --since v1.2.0 --setup "npm ci" npm run build
+slower --since HEAD~80 'cargo clean && cargo build'
 ```
 
-`--since` is the oldest commit to look at. Everything after `--` is the command;
-quote it as one argument to use pipes or `&&`. It runs in the same subdirectory
-you started `slower` in.
+Put options for `slower` before the command; everything after it belongs to the
+command. Quote the command as one argument to use pipes or `&&`. It runs in the
+same subdirectory you started `slower` in.
 
 | Option | Default | |
 |---|---|---|
-| `--since <ref>` | required | Oldest commit of the range |
+| `--since <ref>` | 50 commits back | Oldest commit of the range |
 | `--until <ref>` | `HEAD` | Newest commit of the range |
 | `--setup <cmd>` | | Runs at each commit before measuring, e.g. `npm ci` |
 | `--samples <n>` | 12 | Commits measured in the first pass, besides both ends |
@@ -53,44 +54,43 @@ you started `slower` in.
 
 ## Example
 
-This is the run in the recording above. The history has 36 commits; the numbers
+This is the run in the recording above. The history has 24 commits; the numbers
 are from a shared virtual machine.
 
 ```
-$ slower --since v1.0.0 --samples 6 --runs 5 -- ./work.sh
+$ slower ./work.sh
 
-  ./work.sh
-  v1.0.0..HEAD, measured 12 of 36 commits, median of 5 runs
+  ./work.sh  db294a8..HEAD, measured 16 of 24 commits, median of 3 runs
 
-  db294a8  2026-01-05    72 ms  ███▍             Print a sales report
-  c272ae0  2026-01-10    67 ms  ███▏             List requirements
-  07f47da  2026-01-15    68 ms  ███▏             Answer the refunds question
-  e25b545  2026-01-20    63 ms  ██▉              Document the sold field
-  cfd0bdc  2026-01-21    62 ms  ██▉              Link to the docs
-  5a3e945  2026-01-22   318 ms  ██████████████▊  << +409%  Check orders agai...
-  ea802a9  2026-01-25   323 ms  ███████████████  Extend the style guide
-  c2e82af  2026-01-30   311 ms  ██████████████▍  Ignore temporary files
-  2105d08  2026-02-01   285 ms  █████████████▎   One sentence per line
-  71bdbae  2026-02-02   117 ms  █████▌           << -59%  Search less of the...
-  44f15c4  2026-02-04   102 ms  ████▊            State the license
-  dd6bd36  2026-02-09   103 ms  ████▊            Bump version to 1.1
+  db294a8  2026-01-05    72 ms  █████▍                          Print a sales report
+  3bf7399  2026-01-07    72 ms  █████▍                          Document the item field
+  ba5db13  2026-01-09    65 ms  ████▉                           Start a changelog
+  533103b  2026-01-10    68 ms  █████                           Add an editorconfig
+  8ac2218  2026-01-12    65 ms  ████▉                           Update changelog
+  6079320  2026-01-14    82 ms  ██████                          Add a style guide
+  77fb5d7  2026-01-16    69 ms  █████▏                          Document the sold field
+  4f9b209  2026-01-17    73 ms  █████▌                          Link to the docs
+  6040517  2026-01-18   377 ms  ████████████████████████████    << +414%  Validate orders
+  cb166c4  2026-01-19   391 ms  █████████████████████████████   Explain unknown items
+  3ed334c  2026-01-21   377 ms  ████████████████████████████    Update changelog
+  e0309f2  2026-01-22   404 ms  ██████████████████████████████  Answer the exports question
+  1d6d931  2026-01-23   139 ms  ██████████▍                     << -66%  Speed up validation
+  fb11678  2026-01-24   147 ms  ██████████▉                     Answer the speed question
+  a2ccb25  2026-01-26   140 ms  ██████████▍                     Document the sum
+  c1f143c  2026-01-28   133 ms  █████████▉                      Bump version to 1.1
 
-  Slower: 5a3e945  62 ms -> 318 ms  (+409%)
-    Check orders against the catalog
-    Demo Dev, 2026-01-22
-    Partly fixed by 71bdbae, still +65% at the newest commit.
+  Slower: 6040517  73 ms -> 377 ms  (+414%)
+    Validate orders  (Demo Dev, 2026-01-18)
+    Partly fixed by 1d6d931, still +81% at the newest commit.
     Changed files:
       lib/catalog.awk  +10 -0
       lib/report.awk   +2 -0
       work.sh          +1 -1
-      CHANGELOG.md     +1 -0
 
-  Faster: 71bdbae  285 ms -> 117 ms  (-59%)
-    Search less of the catalog per order
-    Demo Dev, 2026-02-02
-    Changed files:
-      lib/catalog.awk  +1 -1
-      CHANGELOG.md     +1 -0
+  Faster: 1d6d931  404 ms -> 139 ms  (-66%)
+    Speed up validation  (Demo Dev, 2026-01-23)
+
+  Uncertain: 2 other changes were too noisy to judge; --explain lists them.
 ```
 
 To try it yourself:
@@ -98,7 +98,7 @@ To try it yourself:
 ```
 demo/make-demo-repo.sh /tmp/sales
 cd /tmp/sales
-slower --since v1.0.0 -- ./work.sh
+slower ./work.sh
 ```
 
 The `--html` report, from another run on the same repository:
@@ -155,6 +155,7 @@ every commit, give its full path.
 - **Commits that fail** are skipped. If they surround the jump, you get a list of
   suspects instead of one commit. If more than half of the first pass fails,
   `slower` stops.
+- **Range.** Without `--since`, only the last 50 commits are looked at.
 - **Old commits, today's machine.** Commits run with the tools and services you
   have now, and `--setup` may download dependencies.
 - The command runs with your permissions. If it changes things outside its
@@ -197,7 +198,7 @@ cargo clippy --all-targets -- -D warnings
 cargo test
 ```
 
-`demo/record.sh` makes the recording again.
+[demo/video](demo/video) has the scripts that make the recording.
 
 ## License
 

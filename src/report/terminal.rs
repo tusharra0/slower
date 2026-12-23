@@ -147,18 +147,22 @@ pub fn render(report: &Report, style: &Style, width: usize) -> String {
         0 => String::new(),
         n => format!(", {n} skipped"),
     };
+    let range = format!(
+        "{}..{}, measured {} of {}{skipped}, median of {}",
+        report.since,
+        report.until,
+        report.measured(),
+        plural(report.commits_in_range, "commit"),
+        plural(report.runs, "run"),
+    );
+    let command = truncate(&report.command, width.saturating_sub(3));
+    let one_line = command.chars().count() + range.len() + 5 < width;
     let _ = writeln!(
         out,
-        "\n  {}\n  {}\n",
-        style.bold(&truncate(&report.command, width.saturating_sub(3))),
-        style.dim(&format!(
-            "{}..{}, measured {} of {}{skipped}, median of {}",
-            report.since,
-            report.until,
-            report.measured(),
-            plural(report.commits_in_range, "commit"),
-            plural(report.runs, "run"),
-        )),
+        "\n  {}{}{}\n",
+        style.bold(&command),
+        if one_line { "  " } else { "\n  " },
+        style.dim(&range),
     );
     for line in timeline(&report.commits, &|h| report.jump_at(h), style, width) {
         let _ = writeln!(out, "{line}");
@@ -214,10 +218,6 @@ pub fn render(report: &Report, style: &Style, width: usize) -> String {
     out
 }
 
-fn who(c: &Commit) -> String {
-    format!("{}, {}", c.author, c.date)
-}
-
 fn summary(out: &mut String, c: &Change, style: &Style) {
     let word = if c.slowdown { "Slower" } else { "Faster" };
     let paint = |s: &str| {
@@ -241,8 +241,8 @@ fn summary(out: &mut String, c: &Change, style: &Style) {
             style.bold(&c.commit.short),
             style.bold(&times)
         );
-        let _ = writeln!(out, "    {}", c.commit.subject);
-        let _ = writeln!(out, "    {}", style.dim(&who(&c.commit)));
+        let who = format!("({}, {})", c.commit.author, c.commit.date);
+        let _ = writeln!(out, "    {}  {}", c.commit.subject, style.dim(&who));
     } else {
         let _ = writeln!(
             out,
@@ -283,7 +283,8 @@ fn summary(out: &mut String, c: &Change, style: &Style) {
     if let Some(now) = &c.now {
         let _ = writeln!(out, "    {}", now_line(now));
     }
-    if c.is_step() {
+    // What changed matters for the culprit, less so for a fix.
+    if c.is_step() && c.slowdown {
         if c.files.is_empty() {
             let _ = writeln!(out, "    No files changed.");
         } else {

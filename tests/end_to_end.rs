@@ -427,6 +427,42 @@ fn works_from_a_subdirectory_and_inside_a_git_hook() {
 }
 
 #[test]
+fn short_form_needs_no_options() {
+    let sandbox = Sandbox::new();
+    // More than the default 50 commits, all fast, then a slow script that takes
+    // an option of its own.
+    let commits = sandbox.commit_sleeps(&[0.0; 56]);
+    sandbox.write(
+        "work.sh",
+        "test \"$1 $2 $3\" = '--runs -- 9' && sleep 0.2\n",
+    );
+    let args = [
+        "--samples",
+        "0",
+        "--runs",
+        "2",
+        "sh",
+        "work.sh",
+        "--runs",
+        "--",
+        "9",
+    ];
+    let out = sandbox.slower(&args);
+    assert_eq!(out.status.code(), Some(2), "work.sh is not committed yet");
+    let slow = sandbox.commit("slow");
+
+    let report = sandbox.report(&args);
+    assert_eq!(report["commits_in_range"], 51);
+    assert_eq!(report["commits"][0]["hash"], commits[6]);
+    assert_eq!(report["command"], "sh work.sh --runs -- 9");
+    assert_eq!(report["changes"][0]["commit"]["hash"], slow);
+
+    let out = sandbox.slower(&["--sinc", "v1", "sh", "work.sh"]);
+    assert!(text(&out.stderr).contains("unexpected argument '--sinc'"));
+    sandbox.assert_nothing_left();
+}
+
+#[test]
 fn explains_bad_ranges() {
     let sandbox = Sandbox::new();
     let commits = sandbox.commit_sleeps(&[0.0, 0.0]);

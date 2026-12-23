@@ -102,7 +102,7 @@ fn run(cli: &Cli) -> Result<u8> {
         slower_version: env!("CARGO_PKG_VERSION"),
         command,
         setup: cli.setup.clone(),
-        since: cli.since.clone(),
+        since: cli.since.clone().unwrap_or(commits[0].short.clone()),
         until: cli.until.clone(),
         runs: cli.runs,
         warmup: cli.warmup,
@@ -171,22 +171,28 @@ fn check_uncommitted(repo: &Repo, command: &str, setup: Option<&str>) -> Result<
     Ok(notes)
 }
 
+/// How far back to look when --since is not given.
+const DEFAULT_COMMITS: usize = 50;
+
 fn commits_in_range(repo: &Repo, cli: &Cli) -> Result<Vec<Commit>> {
-    let since = repo.resolve(&cli.since)?;
     let until = repo.resolve(&cli.until)?;
+    let Some(name) = &cli.since else {
+        let since = repo.commits_back(&until, DEFAULT_COMMITS)?;
+        if since == until {
+            bail!("there is only one commit, so there is nothing to compare");
+        }
+        return repo.chain(&since, &since, &until);
+    };
+    let since = repo.resolve(name)?;
     if since == until {
         bail!(
-            "--since {} and --until {} are the same commit",
-            cli.since,
+            "--since {name} and --until {} are the same commit",
             cli.until
         );
     }
     if !repo.is_ancestor(&since, &until)? {
         bail!(
-            "--since {} is not an ancestor of --until {}. Try --since \"$(git merge-base {} {})\"",
-            cli.since,
-            cli.until,
-            cli.since,
+            "--since {name} is not an ancestor of --until {0}. Try --since \"$(git merge-base {name} {0})\"",
             cli.until
         );
     }
