@@ -311,20 +311,16 @@ fn summary(out: &mut String, c: &Change, style: &Style) {
 }
 
 pub fn now_line(now: &crate::report::Now) -> String {
-    let newest = format!("newest commit ({})", now.newest.short);
+    let change = percent(now.change);
     let by = now.fixed_by.as_ref().map(|c| c.short.as_str());
     match (now.state, by) {
-        (State::StillSlow, _) => format!(
-            "Still slow at the {newest}: {} against before.",
-            percent(now.change)
-        ),
+        (State::StillSlow, _) => format!("Still slow at the newest commit ({change})."),
         (State::PartlyFixed, by) => format!(
-            "Partly fixed by {}; the {newest} is still {} against before.",
+            "Partly fixed by {}, still {change} at the newest commit.",
             by.unwrap_or("a later commit"),
-            percent(now.change)
         ),
         (State::Fixed, Some(by)) => format!("Fixed later by {by}."),
-        (State::Fixed, None) => format!("No longer there at the {newest}."),
+        (State::Fixed, None) => "No longer there at the newest commit.".to_string(),
     }
 }
 
