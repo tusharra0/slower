@@ -58,40 +58,39 @@ are from a shared virtual machine.
 
 ```
 $ slower --since v1.0.0 --samples 6 --runs 5 -- ./work.sh
+
   ./work.sh
   v1.0.0..HEAD, measured 12 of 36 commits, median of 5 runs
 
-  db294a8  2026-01-05    55 ms  ██▍              Print a sales report
-  c272ae0  2026-01-10    58 ms  ██▌              List requirements
-  07f47da  2026-01-15    66 ms  ██▉              Answer the refunds question
-  e25b545  2026-01-20    63 ms  ██▊              Document the sold field
-  cfd0bdc  2026-01-21    68 ms  ██▉              Link to the docs
-  5a3e945  2026-01-22   322 ms  █████████████▉   << +375%  Check orders agai...
-  ea802a9  2026-01-25   349 ms  ███████████████  Extend the style guide
-  c2e82af  2026-01-30   324 ms  █████████████▉   Ignore temporary files
-  2105d08  2026-02-01   329 ms  ██████████████▏  One sentence per line
-  ada648e  2026-02-02   169 ms  ███████▎         << -49%  Search less of the...
-  a45e409  2026-02-04   196 ms  ████████▍        State the license
-  7636303  2026-02-09   209 ms  █████████        Bump version to 1.1
+  db294a8  2026-01-05    72 ms  ███▍             Print a sales report
+  c272ae0  2026-01-10    67 ms  ███▏             List requirements
+  07f47da  2026-01-15    68 ms  ███▏             Answer the refunds question
+  e25b545  2026-01-20    63 ms  ██▉              Document the sold field
+  cfd0bdc  2026-01-21    62 ms  ██▉              Link to the docs
+  5a3e945  2026-01-22   318 ms  ██████████████▊  << +409%  Check orders agai...
+  ea802a9  2026-01-25   323 ms  ███████████████  Extend the style guide
+  c2e82af  2026-01-30   311 ms  ██████████████▍  Ignore temporary files
+  2105d08  2026-02-01   285 ms  █████████████▎   One sentence per line
+  71bdbae  2026-02-02   117 ms  █████▌           << -59%  Search less of the...
+  44f15c4  2026-02-04   102 ms  ████▊            State the license
+  dd6bd36  2026-02-09   103 ms  ████▊            Bump version to 1.1
 
-  Slower: 5a3e945  68 ms -> 322 ms  (+375%)
+  Slower: 5a3e945  62 ms -> 318 ms  (+409%)
     Check orders against the catalog
     Demo Dev, 2026-01-22
-    Partly fixed by ada648e, still +209% at the newest commit.
+    Partly fixed by 71bdbae, still +65% at the newest commit.
     Changed files:
       lib/catalog.awk  +10 -0
       lib/report.awk   +2 -0
       work.sh          +1 -1
       CHANGELOG.md     +1 -0
 
-  Faster: ada648e  329 ms -> 169 ms  (-49%)
+  Faster: 71bdbae  285 ms -> 117 ms  (-59%)
     Search less of the catalog per order
     Demo Dev, 2026-02-02
     Changed files:
-      lib/catalog.awk  +2 -2
+      lib/catalog.awk  +1 -1
       CHANGELOG.md     +1 -0
-
-  Uncertain: 1 other change was too noisy to judge; --explain lists them.
 ```
 
 To try it yourself:
@@ -111,14 +110,16 @@ The `--html` report, from another run on the same repository:
 1. **First pass.** Measure both ends of the range and `--samples` commits spread
    evenly between them. Each commit gets the warm-up runs, then `--runs` measured
    ones. Its time is the median; its spread is the median absolute deviation.
-2. **Compare neighbours.** A jump must pass two tests: the change is over
-   `--threshold`, and it is over `--noise-factor` times the larger spread of the
-   two commits. The spread is never taken as less than 1 ms or 1%.
+2. **Compare neighbours.** A jump must pass three tests. The change is over
+   `--threshold`. It is over `--noise-factor` times the larger spread of the two
+   commits, which is never taken as less than 1 ms or 1%. And the fastest run
+   shows at least half of it: other load only makes runs slower, so if the fastest
+   run did not move, the code probably did not get slower.
 3. **Narrow down.** Inside each interval with a jump, measure the middle commit
    and continue in the half that holds the jump, or in both.
-4. **Confirm.** Measure the commit and the one before it a second time. If the
-   change does not hold with all runs together, it is reported as uncertain
-   instead of blamed on a commit.
+4. **Confirm.** Measure the commit and the one before it again, up to two more
+   rounds. If the change does not hold with all runs together, it is dropped or
+   reported as uncertain instead of blamed on a commit.
 
 If the time crept up over many commits and none stands out, it says that instead
 of picking one. `--explain` shows every run and every comparison.
@@ -145,9 +146,10 @@ every commit, give its full path.
   is then done after the warm-up run, and the measured runs do nothing. Clear the
   cache in the command: `'cargo clean && cargo build'`. You get a note when it
   looks like this happened.
-- **Noise.** This is wall-clock time, so other programs affect it. Use more
-  `--runs` and a quiet machine for small changes. Commands that take only a few
-  milliseconds are hard to judge.
+- **Noise.** This is wall-clock time, so other programs affect it. On a busy
+  machine a real change can come out as uncertain, and once in a while a harmless
+  commit can be blamed. Use more `--runs` and a quiet machine for small changes.
+  Commands that take only a few milliseconds are hard to judge.
 - **Missed bumps.** A slowdown that starts and ends between two commits of the
   first pass is not seen. Raise `--samples` to look closer.
 - **Commits that fail** are skipped. If they surround the jump, you get a list of

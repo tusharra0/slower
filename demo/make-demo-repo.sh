@@ -4,8 +4,8 @@
 #   demo/make-demo-repo.sh [DIR]      default: ./slower-demo
 #
 # work.sh prints a sales report. Halfway through the history a commit starts
-# searching the whole catalog for every order; a later one makes that search
-# stop at the first match. The time is spent on real work, not on sleep.
+# searching the catalog for every order; a later one searches much less of it,
+# which fixes most of the slowdown but not all. The time is spent on real work, not on sleep.
 set -eu
 
 dir=${1:-slower-demo}
@@ -118,8 +118,7 @@ note .gitignore "*.tmp" "Ignore temporary files"
 note README.md "Questions? See docs/faq.md." "Link to the FAQ"
 note docs/style.md "One sentence per line." "One sentence per line"
 
-sed 's/== item) found = 1/== item) { found = 1; if (i > 8) break }/
-     s/i < 24/i < 10/' lib/catalog.awk >catalog.tmp
+sed 's/i < 24/i < 3/' lib/catalog.awk >catalog.tmp
 mv catalog.tmp lib/catalog.awk
 echo "- Faster catalog check" >>CHANGELOG.md
 commit "Search less of the catalog per order"

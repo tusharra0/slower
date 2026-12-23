@@ -344,7 +344,7 @@ pub fn explain(report: &Report, style: &Style) -> String {
     let _ = writeln!(out, "\n  {}", style.bold("Neighbours compared"));
     let _ = writeln!(
         out,
-        "    A jump must be over {:.0}% and over {} x the spread.",
+        "    A jump must be over {}%, over {} x the spread, and show in the fastest run too.",
         report.rule.threshold * 100.0,
         report.rule.noise_factor
     );
@@ -364,12 +364,14 @@ pub fn explain(report: &Report, style: &Style) -> String {
         };
         let _ = writeln!(
             out,
-            "    {} -> {}  {}  difference {}, noise limit {}: {verdict}",
+            "    {} -> {}  {}  difference {}, noise limit {}, fastest run {} -> {}: {verdict}",
             a.short,
             b.short,
             percent(stats::change(before, after)),
             duration((after.median - before.median).abs()),
             duration(report.rule.noise_limit(before, after)),
+            duration(before.fastest),
+            duration(after.fastest),
         );
     }
     out

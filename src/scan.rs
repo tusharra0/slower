@@ -86,6 +86,9 @@ impl std::error::Error for MostlyFailing {}
 /// interval, report the interval instead of trying every commit in it.
 const MAX_FAILED_TRIES: usize = 8;
 
+/// Extra rounds of runs on both sides of a jump before it is reported.
+const CONFIRM_ROUNDS: usize = 2;
+
 /// A single commit must account for this much of a change to be named as its
 /// cause when it does not pass the threshold alone.
 const DOMINANT_SHARE: f64 = 0.8;
@@ -150,23 +153,39 @@ pub fn scan(
     let mut findings = search.confirm()?;
 
     // Many small steps can add up without any interval passing the threshold.
-    if let (Some(&first), Some(&last)) = (measured.first(), measured.last()) {
-        let known = findings
-            .iter()
-            .any(|f| f.kind != Kind::Uncertain && f.is_slowdown());
-        if let (Some(before), Some(after)) = (probe.level(first), probe.level(last)) {
-            if !known && rule.compare(before, after) == Verdict::Slower {
-                findings.push(Finding {
-                    kind: Kind::Gradual,
-                    from: first,
-                    to: last,
-                    before,
-                    after,
-                });
-            }
-        }
+    let known = findings
+        .iter()
+        .any(|f| f.kind != Kind::Uncertain && f.is_slowdown());
+    if let (false, Some(&first), Some(&last)) = (known, measured.first(), measured.last()) {
+        findings.extend(creep(first, last, rule, probe)?);
     }
     Ok(findings)
+}
+
+/// Compares the two ends of the range, confirming a slowdown like any other.
+fn creep(first: usize, last: usize, rule: Rule, probe: &mut dyn Probe) -> Result<Option<Finding>> {
+    for round in 0..=CONFIRM_ROUNDS {
+        let (Some(before), Some(after)) = (probe.level(first), probe.level(last)) else {
+            break;
+        };
+        if rule.compare(before, after) != Verdict::Slower {
+            break;
+        }
+        if round == CONFIRM_ROUNDS {
+            return Ok(Some(Finding {
+                kind: Kind::Gradual,
+                from: first,
+                to: last,
+                before,
+                after,
+            }));
+        }
+        for index in [last, first] {
+            let why = "confirming a slowdown over the whole range".to_string();
+            probe.measure_again(index, why)?;
+        }
+    }
+    Ok(None)
 }
 
 /// A pair of neighbours that seems to hold a jump, before confirmation.
@@ -180,7 +199,7 @@ struct Candidate {
 struct Search<'a> {
     rule: Rule,
     probe: &'a mut dyn Probe,
-    /// Commits that already had their second round.
+    /// Commits measured again because a comparison was too noisy.
     repeated: BTreeSet<usize>,
     candidates: Vec<Candidate>,
 }
@@ -277,17 +296,29 @@ impl Search<'_> {
         Ok(None)
     }
 
-    /// Measures both sides of every candidate a second time. A burst of load
-    /// that hit one commit the first time is unlikely to hit it again, so what
-    /// survives this is worth reporting as a jump.
-    fn confirm(mut self) -> Result<Vec<Finding>> {
-        let ends: BTreeSet<usize> = self
-            .candidates
-            .iter()
-            .flat_map(|c| [c.from, c.to])
-            .collect();
-        for index in ends {
-            self.repeat(index, "repeated to confirm a jump".to_string())?;
+    /// Measures both sides of every candidate again, [`CONFIRM_ROUNDS`] times
+    /// or until the jump is gone. The candidates were picked for looking
+    /// different, so the runs that made them do so cannot also prove it. Load
+    /// that hit a commit once is unlikely to hit it every time.
+    fn confirm(self) -> Result<Vec<Finding>> {
+        for round in 1..=CONFIRM_ROUNDS {
+            let ends: BTreeSet<usize> = self
+                .candidates
+                .iter()
+                .filter_map(|c| self.judge(c))
+                .filter(|(kind, ..)| *kind != Kind::Uncertain)
+                .flat_map(|(_, from, to)| [from, to])
+                .collect();
+            let why = format!("confirming a jump, {round} of {CONFIRM_ROUNDS}");
+            // Alternate the direction, so that a machine that gets steadily
+            // slower does not always favour the older commit.
+            let mut ends: Vec<usize> = ends.into_iter().collect();
+            if round % 2 == 0 {
+                ends.reverse();
+            }
+            for index in ends {
+                self.probe.measure_again(index, why.clone())?;
+            }
         }
 
         let mut findings: Vec<Finding> = Vec::new();
@@ -394,6 +425,9 @@ mod tests {
         noise: f64,
         seed: u64,
         samples: Vec<Vec<f64>>,
+        /// Chance that a round falls in a spell of load, in which three of
+        /// four runs take 40% longer.
+        spells: f64,
         /// Extra seconds during the first round only, as from a load burst.
         burst: Option<(usize, f64)>,
     }
@@ -406,6 +440,7 @@ mod tests {
                 truth,
                 noise: 0.0,
                 seed: 1,
+                spells: 0.0,
                 burst: None,
             }
         }
@@ -424,9 +459,15 @@ mod tests {
                 Some((at, secs)) if at == i && self.samples[i].is_empty() => secs,
                 _ => 0.0,
             };
+            let spell = (self.random() + 1.0) / 2.0 < self.spells;
             for _ in 0..3 {
                 let r = self.random();
-                self.samples[i].push(truth * (1.0 + self.noise * r) + extra);
+                let load = if spell && self.random() < 0.5 {
+                    1.4
+                } else {
+                    1.0
+                };
+                self.samples[i].push(truth * load * (1.0 + self.noise * r) + extra);
             }
         }
 
@@ -567,6 +608,17 @@ mod tests {
             (fake.noise, fake.seed) = (0.03, seed);
             assert_eq!(steps(&fake.run(12)), [(23, true)], "seed {seed}");
         }
+    }
+
+    #[test]
+    fn spells_of_load_are_rarely_blamed_on_a_commit() {
+        let mut wrong = 0;
+        for seed in 1..=1000 {
+            let mut fake = Fake::new(series(&[(60, 1.0)]));
+            (fake.noise, fake.seed, fake.spells) = (0.02, seed, 0.25);
+            wrong += usize::from(fake.run(12).iter().any(|f| f.kind != Kind::Uncertain));
+        }
+        assert!(wrong <= 30, "{wrong} of 1000 flat histories got a jump");
     }
 
     #[test]
