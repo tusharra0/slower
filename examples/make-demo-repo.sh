@@ -1,7 +1,7 @@
 #!/bin/sh
 # Creates a small git repository with a slowdown hidden in its history.
 #
-#   demo/make-demo-repo.sh [DIR]      default: ./slower-demo
+#   examples/make-demo-repo.sh [DIR]      default: ./slower-demo
 #
 # work.sh prints a sales report. Halfway through the history a commit starts
 # searching the catalog for every order; a later one searches much less of it,

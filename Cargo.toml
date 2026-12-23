@@ -4,6 +4,7 @@ version = "0.1.0"
 edition = "2021"
 description = "Find the commit that made your tests, build or script slower."
 license = "MIT"
+repository = "https://github.com/tusharra0/slower"
 readme = "README.md"
 keywords = ["git", "performance", "regression", "bisect", "benchmark"]
 categories = ["command-line-utilities", "development-tools"]
