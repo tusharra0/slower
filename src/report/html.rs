@@ -29,9 +29,14 @@ pub fn render(report: &Report) -> String {
         plural(report.runs, "run"),
     );
     body.push_str(&chart(report));
-    for change in &report.changes {
+    let (uncertain, clear): (Vec<&Change>, Vec<&Change>) = report
+        .changes
+        .iter()
+        .partition(|c| c.kind == Kind::Uncertain);
+    for change in clear {
         body.push_str(&change_card(change));
     }
+    body.push_str(&uncertain_card(&uncertain));
     for note in &report.notes {
         let _ = writeln!(body, "<p class=\"note\">Note: {}</p>", escape(note));
     }
@@ -251,10 +256,9 @@ fn chart(report: &Report) -> String {
 
 fn change_card(c: &Change) -> String {
     let mut s = String::new();
-    let (class, word) = match (c.kind, c.slowdown) {
-        (Kind::Uncertain, _) => ("unsure", "Uncertain"),
-        (_, true) => ("slow", "▲ Slower"),
-        (_, false) => ("fast", "▼ Faster"),
+    let (class, word) = match c.slowdown {
+        true => ("slow", "▲ Slower"),
+        false => ("fast", "▼ Faster"),
     };
     let place = if c.is_pinned() {
         c.commit.short.clone()
@@ -270,11 +274,6 @@ fn change_card(c: &Change) -> String {
         percent(c.change),
     );
     let _ = match c.kind {
-        Kind::Uncertain => writeln!(
-            s,
-            "<p>The runs vary too much here to name a commit (spread up to {}).</p>",
-            duration(c.before.mad.max(c.after.mad))
-        ),
         Kind::Gradual => writeln!(
             s,
             "<p>It changed bit by bit over {}; no single one stands out.</p>",
@@ -287,7 +286,7 @@ fn change_card(c: &Change) -> String {
             escape(&c.commit.author),
             escape(&c.commit.date)
         ),
-        Kind::Step => {
+        _ => {
             let items: String = c
                 .suspects
                 .iter()
@@ -337,6 +336,30 @@ fn change_card(c: &Change) -> String {
     }
     s.push_str("</section>\n");
     s
+}
+
+fn uncertain_card(changes: &[&Change]) -> String {
+    if changes.is_empty() {
+        return String::new();
+    }
+    let items: String = changes
+        .iter()
+        .map(|c| {
+            format!(
+                "<li><code>{}..{}</code> {} → {} ({}), spread up to {}</li>",
+                escape(&c.previous.short),
+                escape(&c.commit.short),
+                duration(c.before.median),
+                duration(c.after.median),
+                percent(c.change),
+                duration(c.before.mad.max(c.after.mad)),
+            )
+        })
+        .collect();
+    format!(
+        "<section><h2>Uncertain</h2><p>The runs vary too much here to name a commit.</p>\
+         <ul>{items}</ul></section>\n"
+    )
 }
 
 fn table(report: &Report) -> String {
