@@ -7,6 +7,7 @@
 use std::collections::BTreeSet;
 
 use anyhow::Result;
+use serde::Serialize;
 
 use crate::stats::{Level, Rule, Verdict};
 
@@ -25,7 +26,8 @@ pub trait Probe {
     fn name(&self, index: usize) -> String;
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Kind {
     /// The time jumped between two neighbouring measurable commits.
     Step,
@@ -71,7 +73,8 @@ impl std::fmt::Display for MostlyFailing {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(
             f,
-            "the command failed at {} of the {} commits planned for the first pass",
+            "stopped: the command failed at {} of the {} commits planned for the first pass, \
+             so a timeline would mislead",
             self.failed, self.planned
         )
     }
@@ -289,7 +292,9 @@ impl Search<'_> {
 
         let mut findings: Vec<Finding> = Vec::new();
         for c in &self.candidates {
-            let (kind, from, to) = self.judge(c);
+            let Some((kind, from, to)) = self.judge(c) else {
+                continue;
+            };
             let (Some(before), Some(after)) = (self.probe.level(from), self.probe.level(to)) else {
                 continue;
             };
@@ -308,30 +313,28 @@ impl Search<'_> {
         Ok(findings)
     }
 
-    fn judge(&self, c: &Candidate) -> (Kind, usize, usize) {
+    /// What a candidate turned out to be with all its runs in. `None` if the
+    /// change is gone.
+    fn judge(&self, c: &Candidate) -> Option<(Kind, usize, usize)> {
+        let (a, b) = (self.probe.level(c.from)?, self.probe.level(c.to)?);
         let whole = self.delta(c.outer.0, c.outer.1);
         let step = self.delta(c.from, c.to);
         let same_direction = step * whole > 0.0;
-        match self.compare(c.from, c.to) {
-            Verdict::Slower | Verdict::Faster if same_direction => (Kind::Step, c.from, c.to),
+        match self.rule.compare(a, b) {
+            Verdict::Slower | Verdict::Faster if same_direction => Some((Kind::Step, c.from, c.to)),
             Verdict::Same => {
-                let (Some(a), Some(b)) = (self.probe.level(c.from), self.probe.level(c.to)) else {
-                    return (Kind::Uncertain, c.from, c.to);
-                };
-                let outer_jump = matches!(
-                    self.compare(c.outer.0, c.outer.1),
-                    Verdict::Slower | Verdict::Faster
-                );
+                let outer = self.compare(c.outer.0, c.outer.1);
+                if !matches!(outer, Verdict::Slower | Verdict::Faster) {
+                    return None;
+                }
                 let clear = step.abs() > self.rule.noise_limit(a, b);
-                if !outer_jump {
-                    (Kind::Uncertain, c.from, c.to)
-                } else if same_direction && clear && step.abs() >= DOMINANT_SHARE * whole.abs() {
-                    (Kind::Step, c.from, c.to)
+                if same_direction && clear && step.abs() >= DOMINANT_SHARE * whole.abs() {
+                    Some((Kind::Step, c.from, c.to))
                 } else {
-                    (Kind::Gradual, c.outer.0, c.outer.1)
+                    Some((Kind::Gradual, c.outer.0, c.outer.1))
                 }
             }
-            _ => (Kind::Uncertain, c.from, c.to),
+            _ => Some((Kind::Uncertain, c.from, c.to)),
         }
     }
 }
