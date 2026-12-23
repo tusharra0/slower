@@ -505,3 +505,169 @@ fn explains_bad_ranges() {
     assert!(stderr(&["--since", "HEAD", "--until", &commits[0]]).contains("not an ancestor"));
     sandbox.assert_nothing_left();
 }
+
+#[test]
+fn does_not_call_it_fine_when_the_newest_commits_fail() {
+    let sandbox = Sandbox::new();
+    let good = sandbox.commit_sleeps(&[0.03, 0.03, 0.03]);
+    sandbox.write("work.sh", "sleep 5\n");
+    sandbox.commit("hangs");
+    let args = ["--timeout", "1", "--", "sh", "work.sh"];
+
+    let out = sandbox.slower(&args);
+    let shown = text(&out.stdout);
+    let after = format!("could not be measured after {}", &good[2][..7]);
+    assert!(shown.contains(&after), "{shown}");
+    assert_eq!(out.status.code(), Some(0));
+    let out = sandbox.slower(&[&["--fail-on-regression"], &args[..]].concat());
+    assert_eq!(out.status.code(), Some(2));
+
+    // One commit alone cannot be compared with anything.
+    let out = sandbox.slower(&[&["--since", "HEAD~1"], &args[..]].concat());
+    assert_eq!(out.status.code(), Some(2));
+    assert!(text(&out.stderr).contains("failed at 1 of the 2 commits"));
+}
+
+#[test]
+fn a_branch_that_merged_main_is_not_blamed_for_main() {
+    let sandbox = Sandbox::new();
+    sandbox.commit_sleeps(&[0.05]);
+    sandbox.git(&["checkout", "-q", "-b", "feature"]);
+    sandbox.write("a.txt", "a\n");
+    sandbox.commit("harmless");
+    sandbox.git(&["checkout", "-q", "main"]);
+    sandbox.write("work.sh", "sleep 0.2\n");
+    let on_main = sandbox.commit("slow on main");
+    sandbox.git(&["checkout", "-q", "feature"]);
+    sandbox.git(&["merge", "-q", "-m", "merge main into feature", "main"]);
+    sandbox.write("work.sh", "sleep 0.3\n");
+    let on_branch = sandbox.commit("slower on the branch");
+    sandbox.git(&["checkout", "-q", "main"]);
+    sandbox.write("b.txt", "b\n");
+    sandbox.commit("on main");
+    sandbox.git(&["merge", "-q", "--no-ff", "-m", "merge feature", "feature"]);
+
+    let report = sandbox.report(&["--all-commits", "--", "sh", "work.sh"]);
+    let changes = report["changes"].as_array().unwrap();
+    let blamed: Vec<_> = changes.iter().map(|c| &c["commit"]["hash"]).collect();
+    assert_eq!(blamed, [on_main.as_str(), on_branch.as_str()]);
+
+    let out = sandbox.slower(&["--all-commits", "--", "sh", "work.sh"]);
+    let shown = text(&out.stdout);
+    let caption = "Time at 4 of 4 commits, and 3 on merged branches, oldest first.";
+    assert!(shown.contains(caption), "{shown}");
+}
+
+#[test]
+fn a_range_that_starts_on_a_merged_branch_follows_the_main_line() {
+    let sandbox = Sandbox::new();
+    let base = sandbox.commit_sleeps(&[0.03]);
+    sandbox.git(&["checkout", "-q", "-b", "release"]);
+    sandbox.write("work.sh", "sleep 0.2\n");
+    sandbox.commit("slow on the branch");
+    sandbox.git(&["tag", "v1"]);
+    sandbox.write("work.sh", "sleep 0.03\n");
+    sandbox.commit("fast again");
+    sandbox.git(&["checkout", "-q", "main"]);
+    sandbox.write("a.txt", "a\n");
+    sandbox.commit("harmless");
+    sandbox.git(&["merge", "-q", "--no-ff", "-m", "merge release", "release"]);
+
+    let report = sandbox.report(&["--since", "v1", "--", "sh", "work.sh"]);
+    assert_eq!(report["changes"].as_array().unwrap().len(), 0, "{report}");
+    assert_eq!(report["commits"][0]["hash"], base[0]);
+    let note = report["notes"][0].as_str().unwrap();
+    assert!(note.starts_with("v1 is on a branch"), "{note}");
+}
+
+#[test]
+fn a_command_that_wants_the_terminal_fails_at_once() {
+    let sandbox = Sandbox::new();
+    sandbox.commit_sleeps(&[0.01, 0.01]);
+    let start = Instant::now();
+    let inner = format!("{} 'read x </dev/tty'", env!("CARGO_BIN_EXE_slower"));
+    // `script` gives it a terminal. Its options differ outside Linux.
+    if !cfg!(target_os = "linux") || Command::new("script").arg("-V").output().is_err() {
+        return;
+    }
+    let out = sandbox
+        .command("script")
+        .args(["-qec", &inner, "/dev/null"])
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    assert!(
+        text(&out.stdout).contains("/dev/tty"),
+        "{}",
+        text(&out.stdout)
+    );
+    assert!(start.elapsed() < Duration::from_secs(10));
+    sandbox.assert_nothing_left();
+}
+
+#[test]
+fn read_only_leftovers_do_not_break_later_commits() {
+    let sandbox = Sandbox::new();
+    sandbox.write(
+        "work.sh",
+        "mkdir -p cache && touch cache/file; chmod 555 cache\n",
+    );
+    sandbox.commit("one");
+    for i in 0..3 {
+        sandbox.write("count.txt", &format!("{i}\n"));
+        sandbox.commit("next");
+    }
+    // Root may write anywhere, so as root this cannot fail.
+    let report = sandbox.report(&["--", "sh", "work.sh"]);
+    for commit in report["commits"].as_array().unwrap() {
+        assert!(commit["failure"].is_null(), "{commit}");
+    }
+    sandbox.assert_nothing_left();
+}
+
+#[test]
+fn a_task_may_share_its_name_with_an_untracked_folder() {
+    let sandbox = Sandbox::new();
+    sandbox.write("run.sh", "sleep 0.01\n");
+    sandbox.commit("one");
+    sandbox.write("a.txt", "a\n");
+    sandbox.commit("two");
+    sandbox.write("test/new.txt", "x\n");
+    let out = sandbox.slower(&["sh", "run.sh", "test"]);
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    let out = sandbox.slower(&["sh", "run.sh", "test/new.txt"]);
+    assert_eq!(out.status.code(), Some(2));
+}
+
+#[test]
+fn a_shallow_clone_says_how_to_get_the_history() {
+    let sandbox = Sandbox::new();
+    sandbox.commit_sleeps(&[0.01, 0.01, 0.01]);
+    let clone = |depth: &str| {
+        let url = format!("file://{}", sandbox.repo.display());
+        let to = sandbox.dir.join(format!("clone{depth}"));
+        sandbox.git(&["clone", "-q", "--depth", depth, &url, to.to_str().unwrap()]);
+        let mut slower = sandbox.command(env!("CARGO_BIN_EXE_slower"));
+        slower.current_dir(to).args(["sh", "work.sh"]);
+        slower.output().unwrap()
+    };
+    let out = clone("1");
+    assert_eq!(out.status.code(), Some(2));
+    assert!(text(&out.stderr).contains("git fetch --unshallow"));
+    let out = clone("2");
+    assert!(out.status.success());
+    let shown = text(&out.stdout);
+    assert!(
+        shown.contains("shallow clone, so only the last 2"),
+        "{shown}"
+    );
+}
+
+#[test]
+fn a_command_of_several_lines_stays_on_one_line_in_the_report() {
+    let sandbox = Sandbox::new();
+    sandbox.commit_sleeps(&[0.01, 0.01]);
+    let out = sandbox.slower(&["sh work.sh\ntrue"]);
+    let shown = text(&out.stdout);
+    assert!(shown.contains("in sh work.sh true:"), "{shown}");
+}

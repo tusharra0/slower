@@ -58,6 +58,15 @@ impl Worktree {
     /// Switches to `commit`. Tracked files are reset and untracked files are
     /// removed; ignored files (build caches, installed packages) stay.
     pub fn checkout(&self, commit: &str) -> Result<()> {
+        if self.try_checkout(commit).is_ok() {
+            return Ok(());
+        }
+        // The command may have left read-only directories behind.
+        make_writable(&self.path);
+        self.try_checkout(commit)
+    }
+
+    fn try_checkout(&self, commit: &str) -> Result<()> {
         if let Some(record) = &self.record {
             // Left behind if a git command inside the measured command was
             // killed.

@@ -21,12 +21,11 @@ pub fn render(report: &Report) -> String {
     let _ = write!(
         body,
         "<h1>{title}</h1>\n<p class=\"command\"><code>{}</code></p>\n\
-         <p class=\"sub\">{}..{}, measured {} of {}, median of {}</p>\n",
+         <p class=\"sub\">{}..{}, measured {}, median of {}</p>\n",
         escape(&report.command),
         escape(&report.since),
         escape(&report.until),
-        report.measured(),
-        plural(report.commits_in_range, "commit"),
+        report.coverage(),
         plural(report.runs, "run"),
     );
     body.push_str(&chart(report));

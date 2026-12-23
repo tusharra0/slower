@@ -109,13 +109,16 @@ impl Repo {
                 return Ok(hash.to_string());
             }
         }
-        let shallow = self
-            .git(&["rev-parse", "--is-shallow-repository"])
-            .is_ok_and(|s| s.trim() == "true");
-        if shallow {
+        if self.is_shallow() {
             bail!("no commit called '{name}'. This is a shallow clone, so older history is missing: try `git fetch --unshallow`");
         }
         bail!("no commit called '{name}' in this repository");
+    }
+
+    /// Whether older history was left out when cloning, as CI systems do.
+    pub fn is_shallow(&self) -> bool {
+        self.git(&["rev-parse", "--is-shallow-repository"])
+            .is_ok_and(|s| s.trim() == "true")
     }
 
     /// The commit `n` first-parent steps before `tip`, or the oldest there is.
@@ -133,26 +136,21 @@ impl Repo {
         Ok(status.success())
     }
 
-    pub fn merge_base(&self, a: &str, b: &str) -> Option<String> {
-        let out = self.git(&["merge-base", a, b]).ok()?;
-        out.lines().next().map(str::to_string)
-    }
-
-    /// `base`, then the first-parent commits after it up to `tip`, oldest
-    /// first.
-    pub fn chain(&self, base: &str, exclude: &str, tip: &str) -> Result<Vec<Commit>> {
-        let mut commits =
-            parse_commits(&self.git(&["log", "-1", "--date=short", FORMAT, base, "--"])?);
-        let range = format!("{exclude}..{tip}");
-        commits.extend(parse_commits(&self.git(&[
-            "log",
-            "--first-parent",
-            "--reverse",
-            "--date=short",
-            FORMAT,
-            &range,
-            "--",
-        ])?));
+    /// The first-parent commits up to `tip` that none of `known` contains,
+    /// oldest first, after the commit that the first of them was built on.
+    pub fn chain(&self, known: &[&str], tip: &str) -> Result<Vec<Commit>> {
+        let log = |args: &[&str]| -> Result<Vec<Commit>> {
+            let mut all = vec!["log", "--date=short", FORMAT];
+            all.extend(args);
+            Ok(parse_commits(&self.git(&all)?))
+        };
+        let mut args = vec!["--first-parent", "--reverse", tip, "--not"];
+        args.extend(known);
+        args.push("--");
+        let mut commits = log(&args)?;
+        if let Some(base) = commits.first().and_then(|c| c.parents.first().cloned()) {
+            commits.splice(0..0, log(&["-1", &base, "--"])?);
+        }
         Ok(commits)
     }
 
@@ -263,7 +261,9 @@ pub fn uncommitted_file_in<'a>(
         };
         let hit = uncommitted.iter().find(|u| {
             let whole_dir = u.path.strip_suffix('/').is_some_and(|dir| {
-                path == dir || path.strip_prefix(dir).is_some_and(|r| r.starts_with('/'))
+                // A plain word is more likely a task, as in `make test`.
+                (path == dir && word.contains('/'))
+                    || path.strip_prefix(dir).is_some_and(|r| r.starts_with('/'))
             });
             u.path == path || (u.untracked && whole_dir)
         });
@@ -331,7 +331,8 @@ mod tests {
         assert_eq!(find("python a.py", "src"), Some("src/a.py"));
         assert_eq!(find("sh ../bench.sh", "src"), Some("bench.sh"));
         assert_eq!(find("pytest new/test_x.py", ""), Some("new/"));
-        assert_eq!(find("pytest new", ""), Some("new/"));
+        assert_eq!(find("pytest ./new", ""), Some("new/"));
+        assert_eq!(find("make new", ""), None);
         // Not named exactly, deleted, absolute or outside the repository.
         assert_eq!(find("pytest src", ""), None);
         assert_eq!(find("sh gone.sh", ""), None);

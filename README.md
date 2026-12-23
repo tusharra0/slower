@@ -94,7 +94,7 @@ Put options for `slower` before the command. Quote the command to use pipes or
 | `--timeout <secs>` | 600 | Limit for each run, and for `--setup` |
 | `--json <file>` | | All measurements as JSON |
 | `--html <file>` | | One self-contained HTML file with the timeline |
-| `--fail-on-regression` | | Exit with 1 if a slowdown is found, even one fixed later |
+| `--fail-on-regression` | | Exit with 1 if a slowdown is found, even one fixed later, or 2 if the newest commit cannot be measured |
 | `--explain` | | Print which commits were measured, why, and how they compared |
 
 ## How it works

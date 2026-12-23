@@ -78,8 +78,8 @@ const EXAMPLES: &str = "Examples:
   slower --since v1.2.0 --setup 'npm ci' npm run build
   slower --since HEAD~80 'cargo clean && cargo build'
 
-Exit codes: 0 done, 1 slowdown found (with --fail-on-regression), 2 error,
-130 interrupted.";
+Exit codes: 0 done, 1 slowdown found (with --fail-on-regression), 2 error or
+newest commit not measurable (with --fail-on-regression), 130 interrupted.";
 
 fn at_least_one(s: &str) -> Result<usize, String> {
     match s.parse() {

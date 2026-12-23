@@ -120,7 +120,7 @@ pub fn coarse_positions(n: usize, samples: usize) -> Vec<usize> {
 /// Looks for jumps in a chain of `n` commits.
 ///
 /// With `stop_if_failing`, gives up with [`MostlyFailing`] once more than half
-/// of the first pass is known to fail.
+/// of the first pass is known to fail, or too little is left to compare.
 pub fn scan(
     n: usize,
     samples: usize,
@@ -143,7 +143,8 @@ pub fn scan(
         };
         if probe.measure(at, why)?.is_none() {
             failed += 1;
-            if stop_if_failing && failed * 2 > coarse.len() {
+            let too_many = failed * 2 > coarse.len() || coarse.len() - failed < 2;
+            if stop_if_failing && too_many {
                 return Err(MostlyFailing {
                     failed,
                     planned: coarse.len(),
@@ -683,6 +684,14 @@ mod tests {
             fake.truth[i] = None;
         }
         let error = scan(60, 12, RULE, true, &mut fake).unwrap_err();
+        assert!(error.is::<MostlyFailing>());
+    }
+
+    #[test]
+    fn gives_up_when_nothing_is_left_to_compare() {
+        let mut fake = Fake::new([1.0, 1.0]);
+        fake.truth[1] = None;
+        let error = scan(2, 12, RULE, true, &mut fake).unwrap_err();
         assert!(error.is::<MostlyFailing>());
     }
 

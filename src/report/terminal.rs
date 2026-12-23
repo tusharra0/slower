@@ -184,14 +184,9 @@ pub fn render(report: &Report, style: &Style, width: usize) -> String {
         let _ = writeln!(out, "  {line}");
     }
 
-    let skipped = match report.skipped() {
-        0 => String::new(),
-        n => format!(", {n} skipped"),
-    };
     let caption = format!(
-        "Time at {} of {}{skipped}, oldest first. Median of {}.",
-        report.measured(),
-        plural(report.commits_in_range, "commit"),
+        "Time at {}, oldest first. Median of {}.",
+        report.coverage(),
         plural(report.runs, "run"),
     );
     let _ = writeln!(out);
@@ -400,7 +395,9 @@ fn noisy_line(report: &Report) -> Option<String> {
     if main.is_none() {
         text += " More --runs or a quieter machine can help.";
     }
-    if let Some(call) = &report.explain_call {
+    // A command of several lines would not survive being wrapped.
+    let call = report.explain_call.as_ref();
+    if let Some(call) = call.filter(|c| !c.contains(char::is_control)) {
         let them = if noisy.len() == 1 { "it" } else { "them" };
         let _ = write!(text, " Run {call} to see {them}.");
     }
@@ -461,9 +458,9 @@ pub fn explain(report: &Report, style: &Style) -> String {
 }
 
 /// Shown instead of a report when most commits could not be measured.
-pub fn mostly_failing(points: &[Point], style: &Style, width: usize) -> String {
+pub fn mostly_failing(points: &[Point], with_year: bool, style: &Style, width: usize) -> String {
     let mut out = String::from("\n");
-    for line in timeline(points, &|_| None, true, style, width) {
+    for line in timeline(points, &|_| None, with_year, style, width) {
         let _ = writeln!(out, "{line}");
     }
     let last = points

@@ -10,7 +10,7 @@ use crate::git::{Commit, FileChange};
 use crate::scan::Kind;
 use crate::session::Point;
 use crate::stats::{self, Level, Rule, Verdict};
-use crate::text::{day, duration, times, truncate};
+use crate::text::{clean, day, duration, plural, times, truncate};
 
 #[derive(Serialize)]
 pub struct Report {
@@ -91,12 +91,30 @@ impl Report {
         !self.slowdowns().is_empty()
     }
 
-    pub fn measured(&self) -> usize {
-        self.commits.iter().filter(|p| p.level.is_some()).count()
+    /// The commits of the range that were tried, without those on merged branches.
+    fn main_line(&self) -> impl DoubleEndedIterator<Item = &Point> {
+        self.commits.iter().filter(|p| p.position.is_some())
     }
 
-    pub fn skipped(&self) -> usize {
-        self.commits.len() - self.measured()
+    /// "16 of 24 commits, 1 skipped"
+    pub fn coverage(&self) -> String {
+        let measured = self.main_line().filter(|p| p.level.is_some()).count();
+        let skipped = self.main_line().count() - measured;
+        let inside = self.commits.len() - self.main_line().count();
+        let mut text = format!("{measured} of {}", plural(self.commits_in_range, "commit"));
+        if inside > 0 {
+            text += &format!(", and {inside} on merged branches");
+        }
+        if skipped > 0 {
+            text += &format!(", {skipped} skipped");
+        }
+        text
+    }
+
+    pub fn newest_failed(&self) -> bool {
+        self.main_line()
+            .next_back()
+            .is_some_and(|p| p.level.is_none())
     }
 
     /// The jump that ends at this commit, if any.
@@ -134,29 +152,37 @@ impl Report {
 
     /// The oldest and the newest commit that could be measured.
     fn ends(&self) -> Option<(&Point, &Point)> {
-        let mut main = self
-            .commits
-            .iter()
-            .filter(|p| p.position.is_some() && p.level.is_some());
+        let mut main = self.main_line().filter(|p| p.level.is_some());
         let first = main.next()?;
         Some((first, main.next_back()?))
     }
 
     /// One sentence that answers the question.
     pub fn headline(&self) -> String {
-        let command = truncate(&self.command, 50);
+        let command = truncate(&clean(&self.command), 50);
         let slowdowns = self.slowdowns();
         let Some(worst) = self.main_slowdown() else {
-            if self.changes.iter().any(|c| c.kind == Kind::Uncertain) {
-                return format!(
-                    "No clear slowdown in {command}, but some timings were too noisy to call."
-                );
-            }
-            let times = self.ends().map_or(String::new(), |(first, last)| {
-                let time = |p: &Point| duration(p.level.map_or(0.0, |l| l.median));
-                format!(": {} at the start, {} now", time(first), time(last))
+            let ends = self
+                .ends()
+                .and_then(|(first, last)| Some((first.level?, last.level?, last)));
+            let apart = ends.is_some_and(|(start, now, _)| {
+                matches!(
+                    self.rule.compare(start, now),
+                    Verdict::Slower | Verdict::Noisy
+                )
             });
-            return format!("No slowdown found in {command}{times}.");
+            let mut text = if apart || self.changes.iter().any(|c| c.kind == Kind::Uncertain) {
+                format!("No clear slowdown in {command}, but some timings were too noisy to call.")
+            } else if let (false, Some((start, now, _))) = (self.newest_failed(), ends) {
+                let (start, now) = (duration(start.median), duration(now.median));
+                format!("No slowdown found in {command}: {start} at the start, {now} now.")
+            } else {
+                format!("No slowdown found in {command}.")
+            };
+            if let (true, Some((_, _, last))) = (self.newest_failed(), ends) {
+                text += &format!(" But it could not be measured after {}.", last.commit.short);
+            }
+            return text;
         };
         let factor = times(worst.after.median, worst.before.median);
         let place = if worst.is_pinned() {
@@ -186,7 +212,7 @@ impl Report {
         let (first, last) = self.ends()?;
         let (start, now) = (first.level?, last.level?);
         let times_ms = format!("{} -> {}", duration(start.median), duration(now.median));
-        Some(match self.rule.compare(start, now) {
+        let mut text = match self.rule.compare(start, now) {
             Verdict::Slower => format!(
                 "still {} slower than the start ({times_ms}).",
                 times(now.median, start.median)
@@ -199,7 +225,14 @@ impl Report {
             Verdict::Noisy => {
                 format!("too noisy to compare with the start ({times_ms}).")
             }
-        })
+        };
+        if self.newest_failed() {
+            text += &format!(
+                " This is at {}; the command fails at the newest commit.",
+                last.commit.short
+            );
+        }
+        Some(text)
     }
 }
 

@@ -9,6 +9,7 @@ mod text;
 mod worktree;
 
 use std::io::{IsTerminal, Write};
+use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
 use std::process::ExitCode;
 use std::time::Duration;
@@ -53,7 +54,7 @@ fn run(cli: &Cli) -> Result<u8> {
         check_can_write(file)?;
     }
     let mut notes = check_uncommitted(&repo, &command, cli.setup.as_deref())?;
-    let commits = commits_in_range(&repo, cli)?;
+    let commits = commits_in_range(&repo, cli, &mut notes)?;
     let rule = Rule {
         threshold: cli.threshold / 100.0,
         noise_factor: cli.noise_factor,
@@ -87,11 +88,12 @@ fn run(cli: &Cli) -> Result<u8> {
     } = session;
     drop(worktree);
     live.clear();
+    let with_year = commits.iter().any(|c| !c.date.starts_with(&this_year()));
     let changes = match result {
         Ok(changes) => changes,
         Err(error) => {
             if error.is::<MostlyFailing>() {
-                print(&terminal::mostly_failing(&points, &style, width));
+                print(&terminal::mostly_failing(&points, with_year, &style, width));
                 bail!(
                     "{error}.\nCheck the command, add --setup if it needs a build or install \
                      step, or start from a newer --since."
@@ -114,7 +116,7 @@ fn run(cli: &Cli) -> Result<u8> {
         commits_in_range: commits.len(),
         changes,
         notes,
-        with_year: commits.iter().any(|c| !c.date.starts_with(&this_year())),
+        with_year,
         commits: points,
         explain_call: (!cli.explain).then(|| {
             let args: Vec<String> = std::env::args_os()
@@ -136,7 +138,12 @@ fn run(cli: &Cli) -> Result<u8> {
         std::fs::write(path, report::html::render(&report))
             .with_context(|| format!("cannot write {}", path.display()))?;
     }
-    Ok((cli.fail_on_regression && report.found_regression()).into())
+    Ok(match cli.fail_on_regression {
+        true if report.found_regression() => 1,
+        // Nothing was found, but the newest commit was not checked either.
+        true if report.newest_failed() => 2,
+        _ => 0,
+    })
 }
 
 /// Close enough: it can be off for some hours around New Year.
@@ -160,7 +167,11 @@ fn check_can_write(file: &Path) -> Result<()> {
         Some(dir) if !dir.as_os_str().is_empty() => dir,
         _ => Path::new("."),
     };
-    if !dir.is_dir() || file.is_dir() {
+    let target = if file.exists() { file } else { dir };
+    let path = std::ffi::CString::new(target.as_os_str().as_bytes())?;
+    // SAFETY: `path` is a valid C string for the duration of the call.
+    let writable = unsafe { libc::access(path.as_ptr(), libc::W_OK) == 0 };
+    if !dir.is_dir() || file.is_dir() || !writable {
         bail!("cannot write {}", file.display());
     }
     Ok(())
@@ -196,14 +207,29 @@ fn check_uncommitted(repo: &Repo, command: &str, setup: Option<&str>) -> Result<
 /// How far back to look when --since is not given.
 const DEFAULT_COMMITS: usize = 50;
 
-fn commits_in_range(repo: &Repo, cli: &Cli) -> Result<Vec<Commit>> {
+fn commits_in_range(repo: &Repo, cli: &Cli, notes: &mut Vec<String>) -> Result<Vec<Commit>> {
     let until = repo.resolve(&cli.until)?;
     let Some(name) = &cli.since else {
         let since = repo.commits_back(&until, DEFAULT_COMMITS)?;
+        let shallow = repo.is_shallow();
         if since == until {
+            if shallow {
+                bail!(
+                    "this is a shallow clone with only one commit. Get the history first: \
+                     git fetch --unshallow"
+                );
+            }
             bail!("there is only one commit, so there is nothing to compare");
         }
-        return repo.chain(&since, &since, &until);
+        let commits = repo.chain(&[&since], &until)?;
+        if shallow && commits.len() <= DEFAULT_COMMITS {
+            notes.push(format!(
+                "This is a shallow clone, so only the last {} commits were looked at. \
+                 git fetch --unshallow gets the rest.",
+                commits.len()
+            ));
+        }
+        return Ok(commits);
     };
     let since = repo.resolve(name)?;
     if since == until {
@@ -218,7 +244,18 @@ fn commits_in_range(repo: &Repo, cli: &Cli) -> Result<Vec<Commit>> {
             cli.until
         );
     }
-    repo.chain(&since, &since, &until)
+    let commits = repo.chain(&[&since], &until)?;
+    let first = &commits[0];
+    if first.hash != since {
+        // Comparing the main line with a commit on another branch would blame
+        // the first commit after it for everything the branch did.
+        notes.push(format!(
+            "{name} is on a branch that was merged later. The range starts at {} instead, \
+             where that branch began.",
+            first.short
+        ));
+    }
+    Ok(commits)
 }
 
 fn find_changes(
@@ -246,7 +283,8 @@ fn find_changes(
         for (change, finding) in changes.iter_mut().zip(&findings) {
             if change.is_pinned() {
                 let inside = vec![finding.to];
-                if let Some(inner) = look_inside_merge(repo, change, inside, rule, chain.session)? {
+                let inner = look_inside_merge(repo, change, &[], inside, rule, chain.session)?;
+                if let Some(inner) = inner {
                     *change = inner;
                 }
             }
@@ -297,9 +335,12 @@ fn describe(repo: &Repo, commits: &[Commit], finding: &Finding) -> Result<Change
 
 /// If `change` was caused by a merge, scans the merged branch for a jump in
 /// the same direction. `None` if there is no such commit.
+///
+/// `outer` are commits whose history was already there before the merge.
 fn look_inside_merge(
     repo: &Repo,
     change: &Change,
+    outer: &[&str],
     inside: Vec<usize>,
     rule: Rule,
     session: &mut Session,
@@ -308,11 +349,9 @@ fn look_inside_merge(
     let Some((main, sides)) = merge.parents.split_first() else {
         return Ok(None);
     };
+    let known = [outer, &[main.as_str()]].concat();
     for (n, side) in sides.iter().enumerate() {
-        let Some(base) = repo.merge_base(main, side) else {
-            continue;
-        };
-        let commits = repo.chain(&base, main, side)?;
+        let commits = repo.chain(&known, side)?;
         let mut inside = inside.clone();
         inside.push(n);
         let mut chain = Chain {
@@ -321,24 +360,42 @@ fn look_inside_merge(
             inside: inside.clone(),
         };
         let findings = scan::scan(commits.len(), 0, rule, false, &mut chain)?;
-        let biggest = findings
+        let mut candidates: Vec<&Finding> = findings
             .iter()
             .filter(|f| f.kind == Kind::Step && f.is_slowdown() == change.slowdown)
-            .max_by(|a, b| {
-                let size = |f: &Finding| (f.after.median - f.before.median).abs();
-                size(a).total_cmp(&size(b))
-            });
-        if let Some(finding) = biggest {
+            .collect();
+        candidates.sort_by(|a, b| {
+            let size = |f: &Finding| (f.after.median - f.before.median).abs();
+            size(b).total_cmp(&size(a))
+        });
+        for finding in candidates {
+            // Merging the main line into the branch brings its changes along.
+            // They were there before `merge`, so they are not what it changed.
+            let suspects = &commits[finding.from + 1..=finding.to];
+            if brings_in(repo, suspects, &known)? {
+                continue;
+            }
             let mut found = describe(repo, &commits, finding)?;
             if found.is_pinned() {
                 inside.push(finding.to);
-                if let Some(deeper) = look_inside_merge(repo, &found, inside, rule, session)? {
-                    found = deeper;
-                }
+                let deeper = look_inside_merge(repo, &found, &known, inside, rule, session)?;
+                found = deeper.unwrap_or(found);
             }
             found.merged_by = Some(merge.clone());
             return Ok(Some(found));
         }
     }
     Ok(None)
+}
+
+/// Whether one of `commits` merges something that `known` already contains.
+fn brings_in(repo: &Repo, commits: &[Commit], known: &[&str]) -> Result<bool> {
+    for merged in commits.iter().flat_map(|c| c.parents.iter().skip(1)) {
+        for known in known {
+            if repo.is_ancestor(merged, known)? {
+                return Ok(true);
+            }
+        }
+    }
+    Ok(false)
 }

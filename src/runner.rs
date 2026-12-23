@@ -82,8 +82,9 @@ pub enum Outcome {
 
 /// Runs `command` with `sh -c` in `dir` and returns the wall-clock time.
 ///
-/// Output goes to `log`. The command gets its own process group, so that a
-/// timeout or Ctrl+C also stops whatever it started.
+/// Output goes to `log`. The command gets its own session, and so its own
+/// process group: a timeout or Ctrl+C also stops whatever it started, and a
+/// command that asks for a password fails instead of waiting for the terminal.
 pub fn run_shell(command: &str, dir: &Path, log: &Path, timeout: Duration) -> Result<Outcome> {
     check_interrupted()?;
     let out = File::create(log).with_context(|| format!("cannot write {}", log.display()))?;
@@ -93,8 +94,14 @@ pub fn run_shell(command: &str, dir: &Path, log: &Path, timeout: Duration) -> Re
         .current_dir(dir)
         .stdin(Stdio::null())
         .stdout(out.try_clone()?)
-        .stderr(out)
-        .process_group(0);
+        .stderr(out);
+    // SAFETY: setsid is async-signal-safe and touches no memory.
+    unsafe {
+        cmd.pre_exec(|| match libc::setsid() {
+            -1 => Err(std::io::Error::last_os_error()),
+            _ => Ok(()),
+        });
+    }
     for var in GIT_LOCATION_VARS {
         cmd.env_remove(var);
     }
