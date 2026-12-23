@@ -27,7 +27,7 @@ fn char_width(c: char) -> usize {
 
 /// Cuts `s` to at most `width` columns, marking the cut with "...".
 pub fn truncate(s: &str, width: usize) -> String {
-    if s.chars().map(char_width).sum::<usize>() <= width {
+    if columns(s) <= width {
         return s.to_string();
     }
     let room = width.saturating_sub(3);
@@ -66,6 +66,55 @@ pub fn percent(change: f64) -> String {
     }
 }
 
+/// How many times `small` fits in `big`, as "5.2x".
+pub fn times(big: f64, small: f64) -> String {
+    let ratio = if small > 0.0 { big / small } else { 1.0 };
+    if ratio < 1.195 {
+        format!("{ratio:.2}x")
+    } else if ratio < 9.95 {
+        format!("{ratio:.1}x")
+    } else {
+        format!("{ratio:.0}x")
+    }
+}
+
+/// "2026-01-18" as "Jan 18", or as "Jan 18, 2026".
+pub fn day(date: &str, with_year: bool) -> String {
+    const MONTHS: [&str; 12] = [
+        "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+    ];
+    let mut parts = date.splitn(3, '-');
+    let year = parts.next().unwrap_or_default();
+    let month = parts.next().and_then(|m| m.parse::<usize>().ok());
+    let day = parts.next().and_then(|d| d.parse::<u8>().ok());
+    match (month.and_then(|m| MONTHS.get(m.wrapping_sub(1))), day) {
+        (Some(month), Some(day)) if with_year => format!("{month} {day}, {year}"),
+        (Some(month), Some(day)) => format!("{month} {day}"),
+        _ => date.to_string(),
+    }
+}
+
+/// Breaks a sentence into lines of at most `width` columns, between words.
+pub fn wrap(s: &str, width: usize) -> Vec<String> {
+    let mut lines = vec![String::new()];
+    for word in s.split(' ') {
+        let line = lines.last_mut().expect("never empty");
+        if line.is_empty() {
+            line.push_str(word);
+        } else if columns(line) + 1 + columns(word) <= width {
+            line.push(' ');
+            line.push_str(word);
+        } else {
+            lines.push(word.to_string());
+        }
+    }
+    lines
+}
+
+pub fn columns(s: &str) -> usize {
+    s.chars().map(char_width).sum()
+}
+
 pub fn plural(n: usize, noun: &str) -> String {
     format!("{n} {noun}{}", if n == 1 { "" } else { "s" })
 }
@@ -85,6 +134,25 @@ mod tests {
         assert_eq!(percent(-0.0321), "-3.2%");
         assert_eq!(plural(1, "commit"), "1 commit");
         assert_eq!(plural(2, "commit"), "2 commits");
+    }
+
+    #[test]
+    fn multipliers_and_dates() {
+        assert_eq!(times(0.377, 0.073), "5.2x");
+        assert_eq!(times(0.112, 0.100), "1.12x");
+        assert_eq!(times(0.1197, 0.100), "1.2x");
+        assert_eq!(times(12.34, 1.0), "12x");
+        assert_eq!(times(1.0, 0.0), "1.00x");
+        assert_eq!(day("2026-01-08", false), "Jan 8");
+        assert_eq!(day("2024-12-31", true), "Dec 31, 2024");
+        assert_eq!(day("unknown", false), "unknown");
+    }
+
+    #[test]
+    fn wraps_between_words() {
+        assert_eq!(wrap("one two three", 7), ["one two", "three"]);
+        assert_eq!(wrap("one incomprehensible", 5), ["one", "incomprehensible"]);
+        assert_eq!(wrap("", 5), [""]);
     }
 
     #[test]

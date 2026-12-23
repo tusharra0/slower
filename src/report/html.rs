@@ -2,7 +2,7 @@
 
 use std::fmt::Write;
 
-use crate::report::{terminal, Change, Report};
+use crate::report::{Change, Report};
 use crate::scan::Kind;
 use crate::session::Point;
 use crate::text::{duration, percent, plural};
@@ -13,6 +13,7 @@ const RIGHT: f64 = 24.0;
 const PLOT_HEIGHT: f64 = 260.0;
 /// Height of one row of jump labels above the plot.
 const LABEL_ROW: f64 = 20.0;
+const MAX_FILES: usize = 10;
 
 pub fn render(report: &Report) -> String {
     let title = escape(&report.headline());
@@ -35,6 +36,9 @@ pub fn render(report: &Report) -> String {
         .partition(|c| c.kind == Kind::Uncertain);
     for change in clear {
         body.push_str(&change_card(change));
+    }
+    if let (true, Some(now)) = (report.changes.len() > uncertain.len(), report.now()) {
+        let _ = writeln!(body, "<p>Now: {}</p>", escape(&now));
     }
     body.push_str(&uncertain_card(&uncertain));
     for note in &report.notes {
@@ -313,24 +317,17 @@ fn change_card(c: &Change) -> String {
             escape(&merge.subject)
         );
     }
-    if let Some(now) = &c.now {
-        let _ = writeln!(s, "<p>{}</p>", escape(&terminal::now_line(now)));
-    }
     if !c.files.is_empty() {
         s.push_str("<ul class=\"files\">");
-        for f in c.files.iter().take(terminal::MAX_FILES) {
+        for f in c.files.iter().take(MAX_FILES) {
             let counts = match (f.added, f.removed) {
                 (Some(a), Some(r)) => format!("+{a} −{r}"),
                 _ => "binary".to_string(),
             };
             let _ = write!(s, "<li><code>{}</code> {counts}</li>", escape(&f.path));
         }
-        if c.files.len() > terminal::MAX_FILES {
-            let _ = write!(
-                s,
-                "<li>and {} more</li>",
-                c.files.len() - terminal::MAX_FILES
-            );
+        if c.files.len() > MAX_FILES {
+            let _ = write!(s, "<li>and {} more</li>", c.files.len() - MAX_FILES);
         }
         s.push_str("</ul>\n");
     }

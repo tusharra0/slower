@@ -8,10 +8,10 @@ Find the commit that made your tests, build or script slower.
 slower npm test
 ```
 
-It checks out commits from your history in a temporary worktree, times the
-command at each one, and prints a timeline. Where the time jumps, it narrows the
-range down to the commit that caused it, and tells you whether it was fixed
-later. It works with any shell command, and needs only git.
+It checks out commits from your history in a temporary worktree and times the
+command at each one. Where the time jumps, it narrows the range down to the commit
+that caused it. You get the answer in one sentence, a chart of the history, and
+whether it was fixed later. It works with any shell command, and needs only git.
 
 ## Install
 
@@ -60,37 +60,32 @@ are from a shared virtual machine.
 ```
 $ slower ./work.sh
 
-  ./work.sh  db294a8..HEAD, measured 16 of 24 commits, median of 3 runs
+  ./work.sh got 5.4x slower in 85e0faa "Validate orders" (Jan 18).
 
-  db294a8  2026-01-05    72 ms  █████▍                          Print a sales report
-  3bf7399  2026-01-07    72 ms  █████▍                          Document the item field
-  ba5db13  2026-01-09    65 ms  ████▉                           Start a changelog
-  533103b  2026-01-10    68 ms  █████                           Add an editorconfig
-  8ac2218  2026-01-12    65 ms  ████▉                           Update changelog
-  6079320  2026-01-14    82 ms  ██████                          Add a style guide
-  77fb5d7  2026-01-16    69 ms  █████▏                          Document the sold field
-  4f9b209  2026-01-17    73 ms  █████▌                          Link to the docs
-  6040517  2026-01-18   377 ms  ████████████████████████████    << +414%  Validate orders
-  cb166c4  2026-01-19   391 ms  █████████████████████████████   Explain unknown items
-  3ed334c  2026-01-21   377 ms  ████████████████████████████    Update changelog
-  e0309f2  2026-01-22   404 ms  ██████████████████████████████  Answer the exports question
-  1d6d931  2026-01-23   139 ms  ██████████▍                     << -66%  Speed up validation
-  fb11678  2026-01-24   147 ms  ██████████▉                     Answer the speed question
-  a2ccb25  2026-01-26   140 ms  ██████████▍                     Document the sum
-  c1f143c  2026-01-28   133 ms  █████████▉                      Bump version to 1.1
+  Time at 16 of 24 commits, oldest first. Median of 3 runs.
+  db294a8  Jan 5     55 ms  ███████▌                                               Print a sales report
+  af50570  Jan 7     60 ms  ████████▏                                              Document the item field
+  1678447  Jan 9     58 ms  ███████▉                                               Start a changelog
+  251cba4  Jan 10    55 ms  ███████▍                                               Add an editorconfig
+  7728a33  Jan 12    66 ms  █████████                                              Update changelog
+  19ded3b  Jan 14    62 ms  ████████▍                                              Add a style guide
+  4242bae  Jan 16    54 ms  ███████▍                                               Document the sold field
+  2d3607b  Jan 17    54 ms  ███████▍                                               Link to the docs
+  85e0faa  Jan 18   295 ms  ████████████████████████████████████████  SLOWER HERE  Validate orders
+  6b86cd8  Jan 19   279 ms  █████████████████████████████████████▉                 Explain unknown items
+  86b9d6d  Jan 21   269 ms  ████████████████████████████████████▌                  Update changelog
+  f026e87  Jan 22   291 ms  ███████████████████████████████████████▌               Answer exports question
+  9d2b322  Jan 23   104 ms  ██████████████▏                           FASTER HERE  Speed up validation
+  57cf248  Jan 24   104 ms  ██████████████▏                                        Answer speed question
+  89da1d0  Jan 26   107 ms  ██████████████▌                                        Document the sum
+  724c3c2  Jan 28   116 ms  ███████████████▊                                       Bump version to 1.1
 
-  Slower: 6040517  73 ms -> 377 ms  (+414%)
-    Validate orders  (Demo Dev, 2026-01-18)
-    Partly fixed by 1d6d931, still +81% at the newest commit.
-    Changed files:
-      lib/catalog.awk  +10 -0
-      lib/report.awk   +2 -0
-      work.sh          +1 -1
+  Cause: 85e0faa "Validate orders" by Demo Dev, Jan 18. 54 ms -> 295 ms.
+  Files: lib/catalog.awk (+10), lib/report.awk (+2), work.sh (+1 -1)
+  Later: 9d2b322 "Speed up validation" (Jan 23) made it faster, 291 ms -> 104 ms.
+  Now:   still 2.1x slower than the start (55 ms -> 116 ms).
 
-  Faster: 1d6d931  404 ms -> 139 ms  (-66%)
-    Speed up validation  (Demo Dev, 2026-01-23)
-
-  Uncertain: 2 other changes were too noisy to judge; --explain lists them.
+  2 smaller changes were too noisy to call. Run slower --explain ./work.sh to see them.
 ```
 
 To try it yourself:
@@ -120,6 +115,9 @@ The `--html` report, from another run on the same repository:
 4. **Confirm.** Measure the commit and the one before it again, up to two more
    rounds. If the change does not hold with all runs together, it is dropped or
    reported as uncertain instead of blamed on a commit.
+
+While it runs you see one line of progress. Timings are only shown at the end,
+because a commit that is measured again can still change.
 
 If the time crept up over many commits and none stands out, it says that instead
 of picking one. `--explain` shows every run and every comparison.

@@ -9,7 +9,7 @@ use serde::Serialize;
 use crate::git::Commit;
 use crate::report::live::Live;
 use crate::runner::{self, Outcome};
-use crate::scan::Probe;
+use crate::scan::{Phase, Probe};
 use crate::stats::Level;
 use crate::worktree::Worktree;
 
@@ -83,9 +83,7 @@ impl Session {
     }
 
     fn progress(&mut self, commit: &Commit, step: &str) {
-        let points = self.points();
-        self.live
-            .update(&points, &format!("{} {step}", commit.short));
+        self.live.update(&format!("{}, {step}", commit.short));
     }
 
     /// Checkout, setup, warm-up and measured runs at one commit.
@@ -136,6 +134,7 @@ impl Session {
     }
 
     fn measure(&mut self, spot: Spot, why: String) -> Result<Option<Level>> {
+        self.live.next();
         if let Some(point) = self.points.get(&spot.commit.hash) {
             return Ok(point.level);
         }
@@ -163,6 +162,7 @@ impl Session {
     }
 
     fn measure_again(&mut self, commit: &Commit, why: String) -> Result<Option<Level>> {
+        self.live.next();
         let round = self.round(commit)?;
         let Some(point) = self.points.get_mut(&commit.hash) else {
             return Ok(None);
@@ -220,5 +220,9 @@ impl Probe for Chain<'_> {
 
     fn name(&self, index: usize) -> String {
         self.commits[index].short.clone()
+    }
+
+    fn begin(&mut self, phase: Phase) {
+        self.session.live.begin(phase);
     }
 }

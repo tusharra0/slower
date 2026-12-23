@@ -79,10 +79,14 @@ fn run(cli: &Cli) -> Result<u8> {
     let (width, _) = terminal::size();
 
     let result = find_changes(&repo, &commits, cli, rule, &mut session);
-    session.live.clear();
     let points = session.points();
-    // The measuring is over; remove the worktree before reporting.
-    drop(session);
+    // The measuring is over; remove the worktree before reporting. The status
+    // line stays until then, so that there is always something to see.
+    let Session {
+        mut live, worktree, ..
+    } = session;
+    drop(worktree);
+    live.clear();
     let changes = match result {
         Ok(changes) => changes,
         Err(error) => {
@@ -110,7 +114,15 @@ fn run(cli: &Cli) -> Result<u8> {
         commits_in_range: commits.len(),
         changes,
         notes,
+        with_year: commits.iter().any(|c| !c.date.starts_with(&this_year())),
         commits: points,
+        explain_call: (!cli.explain).then(|| {
+            let args: Vec<String> = std::env::args_os()
+                .skip(1)
+                .map(|a| a.to_string_lossy().into_owned())
+                .collect();
+            format!("slower --explain {}", runner::quote_all(&args))
+        }),
     };
     print(&terminal::render(&report, &style, width));
     if cli.explain {
@@ -125,6 +137,16 @@ fn run(cli: &Cli) -> Result<u8> {
             .with_context(|| format!("cannot write {}", path.display()))?;
     }
     Ok((cli.fail_on_regression && report.found_regression()).into())
+}
+
+/// Close enough: it can be off for some hours around New Year.
+fn this_year() -> String {
+    const SECONDS_PER_YEAR: u64 = 31_556_952;
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
+    format!(
+        "{}",
+        1970 + now.map_or(0, |t| t.as_secs()) / SECONDS_PER_YEAR
+    )
 }
 
 /// Unlike `print!`, does not panic when the reader is gone (`slower | head`).

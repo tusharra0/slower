@@ -59,14 +59,14 @@ echo "# Sales report" >README.md
 commit "Print a sales report"
 git tag v1.0.0
 
-note README.md "Run ./work.sh to print it." "Explain how to run the report"
+note README.md "Run ./work.sh to print it." "Explain how to run it"
 note docs/fields.md "item: catalog name" "Document the item field"
-note docs/fields.md "total: whole euros" "Document the total field"
+note docs/fields.md "total: whole euros" "Document the total"
 note CHANGELOG.md "- First release" "Start a changelog"
 note .editorconfig "root = true" "Add an editorconfig"
 note docs/faq.md "Q: Which currency? A: Euros." "Add a FAQ"
 note CHANGELOG.md "- Docs for every field" "Update changelog"
-note docs/faq.md "Q: Refunds? A: Not included." "Answer the refunds question"
+note docs/faq.md "Q: Refunds? A: Not included." "Answer refunds question"
 note docs/style.md "Keep lines under 80 columns." "Add a style guide"
 note .gitignore "*.out" "Ignore report output"
 note docs/fields.md "sold: number of orders" "Document the sold field"
@@ -105,14 +105,14 @@ commit "Validate orders"
 note docs/faq.md "Q: Unknown items? A: Skipped." "Explain unknown items"
 note README.md "Unknown items are left out." "Mention skipped items"
 note CHANGELOG.md "- Style guide" "Update changelog"
-note docs/faq.md "Q: Exports? A: Not yet." "Answer the exports question"
+note docs/faq.md "Q: Exports? A: Not yet." "Answer exports question"
 
 sed 's/i < 24/i < 3/' lib/catalog.awk >catalog.tmp
 mv catalog.tmp lib/catalog.awk
 echo "- Faster catalog check" >>CHANGELOG.md
 commit "Speed up validation"
 
-note docs/faq.md "Q: Speed? A: Under a second." "Answer the speed question"
+note docs/faq.md "Q: Speed? A: Under a second." "Answer speed question"
 note README.md "MIT licensed." "State the license"
 note docs/fields.md "sum: all totals" "Document the sum"
 note .gitignore ".DS_Store" "Ignore .DS_Store"

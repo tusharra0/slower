@@ -24,6 +24,19 @@ pub trait Probe {
 
     /// A name for the commit, for use in explanations.
     fn name(&self, index: usize) -> String;
+
+    /// Tells what the next measurements are for, to show as progress.
+    fn begin(&mut self, _phase: Phase) {}
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Phase {
+    /// The first pass over `total` commits.
+    Checking { total: usize },
+    /// Looking for the commit behind a jump. Takes as long as it takes.
+    Narrowing,
+    /// Measuring `total` commits again.
+    Confirming { total: usize },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -117,6 +130,9 @@ pub fn scan(
 ) -> Result<Vec<Finding>> {
     let coarse = coarse_positions(n, samples);
     let mut failed = 0;
+    probe.begin(Phase::Checking {
+        total: coarse.len(),
+    });
     for (i, &at) in coarse.iter().enumerate() {
         let why = if at == 0 {
             "oldest commit in the range".to_string()
@@ -141,6 +157,7 @@ pub fn scan(
         .into_iter()
         .filter(|&i| probe.level(i).is_some())
         .collect();
+    probe.begin(Phase::Narrowing);
     let mut search = Search {
         rule,
         probe,
@@ -180,6 +197,7 @@ fn creep(first: usize, last: usize, rule: Rule, probe: &mut dyn Probe) -> Result
                 after,
             }));
         }
+        probe.begin(Phase::Confirming { total: 2 });
         for index in [last, first] {
             let why = "confirming a slowdown over the whole range".to_string();
             probe.measure_again(index, why)?;
@@ -316,6 +334,7 @@ impl Search<'_> {
             if round % 2 == 0 {
                 ends.reverse();
             }
+            self.probe.begin(Phase::Confirming { total: ends.len() });
             for index in ends {
                 self.probe.measure_again(index, why.clone())?;
             }

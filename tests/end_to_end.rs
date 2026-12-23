@@ -463,6 +463,35 @@ fn short_form_needs_no_options() {
 }
 
 #[test]
+fn answers_in_plain_words_and_shows_no_early_timings() {
+    let sandbox = Sandbox::new();
+    sandbox.commit_sleeps(&[0.05, 0.05, 0.2, 0.2, 0.05]);
+
+    let out = sandbox.slower(&["--runs", "2", "sh", "work.sh"]);
+    let stdout = text(&out.stdout);
+    let first = stdout.lines().find(|l| !l.is_empty()).unwrap();
+    assert!(first.starts_with("  sh work.sh got "), "{stdout}");
+    assert!(first.contains("x slower in "), "{stdout}");
+    assert!(first.contains(" \"commit 3\" ("), "{stdout}");
+    for words in ["SLOWER HERE", "FASTER HERE", "back to the starting speed"] {
+        assert!(stdout.contains(words), "{words}: {stdout}");
+    }
+    assert!(stdout.lines().count() <= 30, "{stdout}");
+
+    let stderr = text(&out.stderr);
+    assert_eq!(stderr.matches("slower: checked ").count(), 5, "{stderr}");
+    assert!(!stderr.contains(" ms"), "{stderr}");
+
+    // --explain adds its part after the same report.
+    let out = sandbox.slower(&["--runs", "2", "--explain", "sh", "work.sh"]);
+    let stdout = text(&out.stdout);
+    let (report, explanation) = stdout.split_once("  Commits measured, and why\n").unwrap();
+    assert!(report.contains("SLOWER HERE") && report.contains("  Now:"));
+    assert!(explanation.contains("\n  Neighbours compared\n"));
+    sandbox.assert_nothing_left();
+}
+
+#[test]
 fn explains_bad_ranges() {
     let sandbox = Sandbox::new();
     let commits = sandbox.commit_sleeps(&[0.0, 0.0]);

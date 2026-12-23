@@ -215,8 +215,13 @@ pub fn log_tail(log: &Path, lines: usize) -> Vec<String> {
 pub fn shell_command(args: &[String]) -> String {
     match args {
         [only] => only.clone(),
-        many => many.iter().map(|a| quote(a)).collect::<Vec<_>>().join(" "),
+        many => quote_all(many),
     }
+}
+
+pub fn quote_all(args: &[String]) -> String {
+    let quoted: Vec<String> = args.iter().map(|a| quote(a)).collect();
+    quoted.join(" ")
 }
 
 fn quote(arg: &str) -> String {

@@ -9,7 +9,8 @@ use serde::Serialize;
 use crate::git::{Commit, FileChange};
 use crate::scan::Kind;
 use crate::session::Point;
-use crate::stats::{self, Level, Rule};
+use crate::stats::{self, Level, Rule, Verdict};
+use crate::text::{day, duration, times, truncate};
 
 #[derive(Serialize)]
 pub struct Report {
@@ -28,6 +29,12 @@ pub struct Report {
     pub notes: Vec<String>,
     /// Times are in seconds.
     pub commits: Vec<Point>,
+    /// Show the year in dates. Off while everything happened this year.
+    #[serde(skip)]
+    pub with_year: bool,
+    /// The same call with --explain added. `None` if it was already given.
+    #[serde(skip)]
+    pub explain_call: Option<String>,
 }
 
 /// A change in run time and the commit, or commits, behind it.
@@ -81,9 +88,7 @@ impl Change {
 
 impl Report {
     pub fn found_regression(&self) -> bool {
-        self.changes
-            .iter()
-            .any(|c| c.slowdown && c.kind != Kind::Uncertain)
+        !self.slowdowns().is_empty()
     }
 
     pub fn measured(&self) -> usize {
@@ -101,25 +106,100 @@ impl Report {
             .find(|c| c.is_step() && c.commit.hash == hash)
     }
 
-    /// One line that answers the question.
-    pub fn headline(&self) -> String {
-        use crate::text::{percent, plural};
-        let slow: Vec<&Change> = self
-            .changes
+    /// Slowdowns that are certain, oldest first.
+    pub fn slowdowns(&self) -> Vec<&Change> {
+        self.changes
             .iter()
             .filter(|c| c.slowdown && c.kind != Kind::Uncertain)
-            .collect();
-        match slow.as_slice() {
-            [] if self.changes.iter().any(|c| c.kind == Kind::Uncertain) => {
-                "No clear slowdown, but some timings were too noisy to judge".to_string()
+            .collect()
+    }
+
+    /// The biggest slowdown, which the headline is about.
+    pub fn main_slowdown(&self) -> Option<&Change> {
+        self.slowdowns()
+            .into_iter()
+            .rev() // the oldest of equals
+            .max_by(|a, b| a.change.total_cmp(&b.change))
+    }
+
+    pub fn day(&self, commit: &Commit) -> String {
+        day(&commit.date, self.with_year)
+    }
+
+    /// `6040517 "Validate orders"`
+    pub fn name(&self, commit: &Commit) -> String {
+        let subject = truncate(&commit.subject, 60);
+        format!("{} \"{subject}\"", commit.short)
+    }
+
+    /// The oldest and the newest commit that could be measured.
+    fn ends(&self) -> Option<(&Point, &Point)> {
+        let mut main = self
+            .commits
+            .iter()
+            .filter(|p| p.position.is_some() && p.level.is_some());
+        let first = main.next()?;
+        Some((first, main.next_back()?))
+    }
+
+    /// One sentence that answers the question.
+    pub fn headline(&self) -> String {
+        let command = truncate(&self.command, 50);
+        let slowdowns = self.slowdowns();
+        let Some(worst) = self.main_slowdown() else {
+            if self.changes.iter().any(|c| c.kind == Kind::Uncertain) {
+                return format!(
+                    "No clear slowdown in {command}, but some timings were too noisy to call."
+                );
             }
-            [] => "No slowdown found".to_string(),
-            [c] if c.is_pinned() => {
-                format!("{} made it slower ({})", c.commit.short, percent(c.change))
-            }
-            [_] => "Found 1 slowdown".to_string(),
-            many => format!("Found {}", plural(many.len(), "slowdown")),
+            let times = self.ends().map_or(String::new(), |(first, last)| {
+                let time = |p: &Point| duration(p.level.map_or(0.0, |l| l.median));
+                format!(": {} at the start, {} now", time(first), time(last))
+            });
+            return format!("No slowdown found in {command}{times}.");
+        };
+        let factor = times(worst.after.median, worst.before.median);
+        let place = if worst.is_pinned() {
+            let day = self.day(&worst.commit);
+            format!("in {} ({day})", self.name(&worst.commit))
+        } else {
+            let how = match worst.kind {
+                Kind::Gradual => "bit by bit",
+                _ => "somewhere",
+            };
+            format!(
+                "{how} between {} ({}) and {} ({})",
+                worst.previous.short,
+                self.day(&worst.previous),
+                worst.commit.short,
+                self.day(&worst.commit)
+            )
+        };
+        match slowdowns.len() {
+            1 => format!("{command} got {factor} slower {place}."),
+            n => format!("{command} got slower {n} times. The biggest: {factor} slower {place}."),
         }
+    }
+
+    /// How the newest commit compares with the oldest.
+    pub fn now(&self) -> Option<String> {
+        let (first, last) = self.ends()?;
+        let (start, now) = (first.level?, last.level?);
+        let times_ms = format!("{} -> {}", duration(start.median), duration(now.median));
+        Some(match self.rule.compare(start, now) {
+            Verdict::Slower => format!(
+                "still {} slower than the start ({times_ms}).",
+                times(now.median, start.median)
+            ),
+            Verdict::Same => format!("back to the starting speed ({times_ms})."),
+            Verdict::Faster => format!(
+                "{} faster than the start ({times_ms}).",
+                times(start.median, now.median)
+            ),
+            Verdict::Noisy => {
+                format!("too noisy to compare with the start ({times_ms}).")
+            }
+        })
     }
 }
 
